@@ -110,7 +110,8 @@ def get_run_totals(run_name: str, setting: str) -> dict:
         setting: "solo" or "coop"
 
     Returns:
-        {"wall_time": float, "run_time": float, "total_cost": float, "task_count": int}
+        Dict with wall_time, run_time, total_cost, task_count, total_steps,
+        total_input_tokens, total_output_tokens, avg_steps, avg_input_tokens, avg_output_tokens
     """
     import json
     from datetime import datetime
@@ -118,11 +119,19 @@ def get_run_totals(run_name: str, setting: str) -> dict:
 
     log_dir = Path("logs") / run_name / setting
     if not log_dir.exists():
-        return {"wall_time": 0.0, "run_time": 0.0, "total_cost": 0.0, "task_count": 0}
+        return {
+            "wall_time": 0.0, "run_time": 0.0, "total_cost": 0.0, "task_count": 0,
+            "total_steps": 0, "total_input_tokens": 0, "total_output_tokens": 0, "total_last_input_tokens": 0,
+            "avg_steps": 0.0, "avg_input_tokens": 0.0, "avg_output_tokens": 0.0, "avg_last_input_tokens": 0.0,
+        }
 
     total_cost = 0.0
     run_time = 0.0
     task_count = 0
+    total_steps = 0
+    total_input_tokens = 0
+    total_output_tokens = 0
+    total_last_input_tokens = 0
     earliest_start = None
     latest_end = None
 
@@ -133,6 +142,13 @@ def get_run_totals(run_name: str, setting: str) -> dict:
             total_cost += result.get("total_cost", 0)
             run_time += result.get("duration_seconds", 0)
             task_count += 1
+
+            # Aggregate steps and tokens from agent data
+            agent = result.get("agent", {})
+            total_steps += agent.get("steps", result.get("total_steps", 0))
+            total_input_tokens += agent.get("input_tokens", 0)
+            total_output_tokens += agent.get("output_tokens", 0)
+            total_last_input_tokens += agent.get("last_input_tokens", 0)
 
             # Track earliest start and latest end for wall clock time
             started_at = result.get("started_at")
@@ -153,7 +169,15 @@ def get_run_totals(run_name: str, setting: str) -> dict:
     if earliest_start and latest_end:
         wall_time = (latest_end - earliest_start).total_seconds()
 
-    return {"wall_time": wall_time, "run_time": run_time, "total_cost": total_cost, "task_count": task_count}
+    return {
+        "wall_time": wall_time, "run_time": run_time, "total_cost": total_cost, "task_count": task_count,
+        "total_steps": total_steps, "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens,
+        "total_last_input_tokens": total_last_input_tokens,
+        "avg_steps": total_steps / max(task_count, 1),
+        "avg_input_tokens": total_input_tokens / max(task_count, 1),
+        "avg_output_tokens": total_output_tokens / max(task_count, 1),
+        "avg_last_input_tokens": total_last_input_tokens / max(task_count, 1),
+    }
 
 
 __all__ = [

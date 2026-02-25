@@ -40,6 +40,7 @@ def discover_tasks(
     repo_filter: str | None = None,
     task_filter: int | None = None,
     features_filter: list[int] | None = None,
+    single_features: bool = False,
 ) -> list[dict]:
     """Discover benchmark tasks from dataset/.
 
@@ -48,6 +49,7 @@ def discover_tasks(
         repo_filter: Filter by repository name
         task_filter: Filter by task ID
         features_filter: Specific feature pair to use
+        single_features: If True, return one entry per individual feature (for baseline mode)
 
     Returns:
         List of task dicts with repo, task_id, features
@@ -85,7 +87,30 @@ def discover_tasks(
                     fid = int(feature_dir.name.replace("feature", ""))
                     feature_ids.append(fid)
 
-            if len(feature_ids) < 2:
+            if not single_features and len(feature_ids) < 2:
+                continue
+
+            if single_features:
+                # Baseline mode: one entry per individual feature
+                # If subset specifies pairs, only include features from those pairs
+                if subset_data and task_key in subset_data["pairs"]:
+                    subset_fids = set()
+                    for pair in subset_data["pairs"][task_key]:
+                        subset_fids.update(pair)
+                    allowed_fids = [f for f in feature_ids if f in subset_fids]
+                else:
+                    allowed_fids = feature_ids
+
+                for fid in allowed_fids:
+                    if features_filter and fid not in features_filter:
+                        continue
+                    tasks.append(
+                        {
+                            "repo": repo_dir.name,
+                            "task_id": task_id,
+                            "features": [fid],
+                        }
+                    )
                 continue
 
             if features_filter:

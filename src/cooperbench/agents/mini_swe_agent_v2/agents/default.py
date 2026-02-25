@@ -59,6 +59,9 @@ class DefaultAgent:
             self.logger.setLevel(logging.INFO)
         self.cost = 0.0
         self.n_calls = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.last_input_tokens = 0
         self.sent_messages: list[dict] = []
 
     def log(self, msg: str):
@@ -148,7 +151,15 @@ class DefaultAgent:
         self.n_calls += 1
         self.logger.info(f"Step {self.n_calls} (cost=${self.cost:.4f}) - querying model...")
         message = self.model.query(self.messages)
-        self.cost += message.get("extra", {}).get("cost", 0.0)
+        extra = message.get("extra", {})
+        self.cost += extra.get("cost", 0.0)
+        # Accumulate token usage from litellm response
+        response = extra.get("response", {})
+        usage = response.get("usage", {})
+        prompt_tokens = usage.get("prompt_tokens", 0) or 0
+        self.input_tokens += prompt_tokens
+        self.output_tokens += usage.get("completion_tokens", 0) or 0
+        self.last_input_tokens = prompt_tokens  # context size at this turn
         self.add_messages(message)
         return message
 

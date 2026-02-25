@@ -114,7 +114,7 @@ def main():
     run_parser.add_argument(
         "-f",
         "--features",
-        help="Specific feature pair to run, comma-separated (e.g., 1,2)",
+        help="Feature(s) to run, comma-separated (e.g., 1,2 for pair; 3 for single baseline)",
     )
     run_parser.add_argument(
         "-m",
@@ -137,9 +137,9 @@ def main():
     )
     run_parser.add_argument(
         "--setting",
-        choices=["coop", "solo"],
+        choices=["coop", "solo", "baseline"],
         default="coop",
-        help="Benchmark setting: coop (2 agents) or solo (1 agent) (default: coop)",
+        help="Benchmark setting: coop (2 agents), solo (1 agent, both features), or baseline (1 agent, 1 feature) (default: coop)",
     )
     run_parser.add_argument(
         "--redis",

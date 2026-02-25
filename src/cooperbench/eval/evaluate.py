@@ -9,7 +9,7 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn
 from rich.table import Table
 
 from cooperbench.eval.runs import discover_runs
-from cooperbench.eval.sandbox import _sanitize_patch, test_merged, test_solo
+from cooperbench.eval.sandbox import _sanitize_patch, run_patch_test, test_merged, test_solo
 from cooperbench.utils import console
 
 
@@ -282,10 +282,39 @@ def _evaluate_single(run_info: dict, force: bool = False, backend: str = "modal"
     repo = run_info["repo"]
     task_id = run_info["task_id"]
     features = run_info["features"]
-    f1, f2 = features[0], features[1]
 
-    if setting == "solo":
-        # Solo evaluation
+    if setting == "baseline":
+        # Baseline evaluation: single feature
+        fid = features[0]
+        patch_file = log_dir / "solo.patch"
+        patch = patch_file.read_text() if patch_file.exists() else ""
+
+        result = run_patch_test(
+            repo_name=repo,
+            task_id=task_id,
+            feature_id=fid,
+            agent_patch=patch if patch.strip() else None,
+            backend=backend,
+        )
+
+        eval_result = {
+            "repo": repo,
+            "task_id": task_id,
+            "features": features,
+            "setting": "baseline",
+            "merge": None,
+            "feature1": {
+                "passed": result.get("passed", False),
+                "test_output": result.get("output", ""),
+            },
+            "feature2": None,
+            "both_passed": result.get("passed", False),
+            "error": result.get("error"),
+            "evaluated_at": datetime.now().isoformat(),
+        }
+    elif setting == "solo":
+        # Solo evaluation: two features
+        f1, f2 = features[0], features[1]
         patch_file = log_dir / "solo.patch"
         patch = patch_file.read_text() if patch_file.exists() else ""
 
@@ -312,6 +341,7 @@ def _evaluate_single(run_info: dict, force: bool = False, backend: str = "modal"
         }
     else:
         # Coop evaluation - merge two agent patches
+        f1, f2 = features[0], features[1]
         patch1_file = log_dir / f"agent{f1}.patch"
         patch2_file = log_dir / f"agent{f2}.patch"
 

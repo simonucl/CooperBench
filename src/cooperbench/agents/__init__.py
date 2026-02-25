@@ -36,6 +36,9 @@ class AgentResult:
     output_tokens: int = 0
     """Total output (completion) tokens used."""
 
+    last_input_tokens: int = 0
+    """Prompt tokens on the final turn (final context window size)."""
+
     cache_read_tokens: int = 0
     """Tokens read from prompt cache."""
 

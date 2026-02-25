@@ -22,17 +22,19 @@ def execute_solo(
     quiet: bool = False,
     backend: str = "modal",
     agent_config: str | None = None,
+    setting: str = "solo",
 ) -> dict | None:
-    """Execute a solo task (one agent, multiple features).
+    """Execute a solo task (one agent, one or more features).
 
     Args:
         agent_config: Path to agent-specific configuration file (optional)
+        setting: Setting name for log directory and result metadata (e.g., "solo", "baseline")
     """
     run_id = uuid.uuid4().hex[:8]
     start_time = datetime.now()
 
     feature_str = "_".join(f"f{f}" for f in sorted(features))
-    log_dir = Path("logs") / run_name / "solo" / repo_name / str(task_id) / feature_str
+    log_dir = Path("logs") / run_name / setting / repo_name / str(task_id) / feature_str
     result_file = log_dir / "result.json"
 
     if result_file.exists() and not force:
@@ -53,6 +55,7 @@ def execute_solo(
             backend=backend,
             agent_config=agent_config,
             run_name=run_name,
+            setting=setting,
         )
     except Exception as e:
         result = {
@@ -100,7 +103,7 @@ def execute_solo(
         "repo": repo_name,
         "task_id": task_id,
         "features": features,
-        "setting": "solo",
+        "setting": setting,
         "run_id": run_id,
         "run_name": run_name,
         "agent_framework": agent_name,
@@ -114,6 +117,7 @@ def execute_solo(
             "steps": result.get("steps", 0),
             "input_tokens": result.get("input_tokens", 0),
             "output_tokens": result.get("output_tokens", 0),
+            "last_input_tokens": result.get("last_input_tokens", 0),
             "cache_read_tokens": result.get("cache_read_tokens", 0),
             "cache_write_tokens": result.get("cache_write_tokens", 0),
             "patch_lines": len(result.get("patch", "").splitlines()),
@@ -147,11 +151,13 @@ def _spawn_solo_agent(
     backend: str = "modal",
     agent_config: str | None = None,
     run_name: str | None = None,
+    setting: str = "solo",
 ) -> dict:
-    """Spawn a single agent on multiple features (solo mode).
+    """Spawn a single agent on one or more features.
 
     Args:
         agent_config: Path to agent-specific configuration file (optional)
+        setting: Setting name for log directory (e.g., "solo", "baseline")
     """
     task_dir = Path("dataset") / repo_name / f"task{task_id}"
 
@@ -170,10 +176,10 @@ def _spawn_solo_agent(
     log_dir_path = None
     if run_name:
         feature_str = "_".join(f"f{f}" for f in sorted(features))
-        log_dir_path = str(Path("logs") / run_name / "solo" / repo_name / str(task_id) / feature_str)
+        log_dir_path = str(Path("logs") / run_name / setting / repo_name / str(task_id) / feature_str)
 
     if not quiet:
-        console.print("  [dim]solo[/dim] starting...")
+        console.print(f"  [dim]{setting}[/dim] starting...")
 
     # Load agent config file if provided
     config = {"backend": backend}
@@ -214,6 +220,7 @@ def _spawn_solo_agent(
         "steps": result.steps,
         "input_tokens": result.input_tokens,
         "output_tokens": result.output_tokens,
+        "last_input_tokens": result.last_input_tokens,
         "cache_read_tokens": result.cache_read_tokens,
         "cache_write_tokens": result.cache_write_tokens,
         "messages": result.messages,

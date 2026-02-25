@@ -39,8 +39,8 @@ def discover_runs(
     if subset:
         subset_data = load_subset(subset)
 
-    # Check for new structure (solo/, coop/)
-    for setting in ["solo", "coop"]:
+    # Check for new structure (solo/, coop/, baseline/)
+    for setting in ["solo", "coop", "baseline"]:
         setting_dir = log_dir / setting
         if setting_dir.exists():
             runs.extend(
@@ -113,7 +113,11 @@ def _discover_runs_in_dir(
                 except ValueError:
                     continue
 
-                if len(features) < 2:
+                if len(features) < 1:
+                    continue
+
+                # Baseline runs have single features; solo/coop need pairs
+                if setting not in ("baseline",) and len(features) < 2:
                     continue
 
                 if features_filter:

@@ -81,7 +81,10 @@ def run(
     if install_cleanup_handler:
         install_cleanup_handler()
 
-    tasks = discover_tasks(subset=subset, repo_filter=repo, task_filter=task_id, features_filter=features)
+    is_baseline = setting == "baseline"
+    tasks = discover_tasks(
+        subset=subset, repo_filter=repo, task_filter=task_id, features_filter=features, single_features=is_baseline
+    )
 
     if not tasks:
         console.print("[yellow]no tasks found[/yellow]")
@@ -89,7 +92,7 @@ def run(
 
     bench_start_time = time.time()
     is_single = len(tasks) == 1
-    is_solo = setting == "solo"
+    is_solo = setting in ("solo", "baseline")
 
     _print_header(
         run_name, setting, tasks, agent, model_name, concurrency, is_single, is_solo, git_enabled, messaging_enabled
@@ -124,6 +127,7 @@ def run(
                 quiet=not is_single,
                 backend=backend,
                 agent_config=agent_config,
+                setting=setting,
             )
         else:
             return execute_coop(
@@ -192,7 +196,7 @@ def run(
         "approximate": skipped > 0,
     }
 
-    _print_summary(completed, skipped, failed, run_totals["total_cost"], time_info, log_dir / setting, eval_stats)
+    _print_summary(completed, skipped, failed, run_totals["total_cost"], time_info, log_dir / setting, eval_stats, run_totals)
 
 
 def _print_header(
@@ -564,6 +568,7 @@ def _print_summary(
     time_info: dict,
     log_dir: Path,
     eval_stats: tuple | None = None,
+    run_totals: dict | None = None,
 ) -> None:
     """Print run summary with optional eval stats."""
     console.print()
@@ -613,5 +618,22 @@ def _print_summary(
         console.print(eval_line)
     console.print(f"cost:  ${total_cost:.2f}")
     console.print(f"time:  {wall_str} [dim](agent: {run_str})[/dim]")
+
+    # Print avg turns and tokens if available
+    if run_totals and run_totals.get("task_count", 0) > 0:
+        avg_steps = run_totals["avg_steps"]
+        avg_in = run_totals["avg_input_tokens"]
+        avg_out = run_totals["avg_output_tokens"]
+
+        def fmt_tokens(n: float) -> str:
+            if n >= 1_000_000:
+                return f"{n / 1_000_000:.1f}M"
+            if n >= 1_000:
+                return f"{n / 1_000:.1f}k"
+            return f"{n:.0f}"
+
+        avg_ctx = run_totals["avg_last_input_tokens"]
+        console.print(f"avg:   {avg_steps:.1f} turns, {fmt_tokens(avg_in)} in / {fmt_tokens(avg_out)} out tokens, {fmt_tokens(avg_ctx)} final ctx")
+
     console.print()
     console.print(f"[dim]logs:[/dim] {log_dir}")
