@@ -69,7 +69,7 @@ def _get_or_build_image(image_name: str) -> modal.Image:
         if image_name in _image_cache:
             return _image_cache[image_name]
 
-        image = modal.Image.from_registry(image_name).entrypoint([])
+        image = modal.Image.from_registry(image_name).entrypoint(["sleep", "infinity"])
         _image_cache[image_name] = image
         return image
 

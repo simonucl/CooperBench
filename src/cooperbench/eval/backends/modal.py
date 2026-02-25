@@ -67,7 +67,7 @@ class ModalBackend:
         workdir: str = "/workspace",
     ) -> Sandbox:
         """Create a Modal sandbox for evaluation."""
-        modal_image = modal.Image.from_registry(image).entrypoint([])
+        modal_image = modal.Image.from_registry(image).entrypoint(["sleep", "infinity"])
         sb = modal.Sandbox.create(
             image=modal_image,
             timeout=timeout,

@@ -52,6 +52,11 @@ class DefaultAgent:
         self.agent_id = agent_id
         self.extra_template_vars = {}
         self.logger = logging.getLogger("agent")
+        if not self.logger.handlers:
+            handler = logging.StreamHandler()
+            handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%H:%M:%S"))
+            self.logger.addHandler(handler)
+            self.logger.setLevel(logging.INFO)
         self.cost = 0.0
         self.n_calls = 0
         self.sent_messages: list[dict] = []
@@ -141,6 +146,7 @@ class DefaultAgent:
                 }
             )
         self.n_calls += 1
+        self.logger.info(f"Step {self.n_calls} (cost=${self.cost:.4f}) - querying model...")
         message = self.model.query(self.messages)
         self.cost += message.get("extra", {}).get("cost", 0.0)
         self.add_messages(message)
@@ -152,6 +158,9 @@ class DefaultAgent:
         Handles both bash and send_message tool calls.
         """
         actions = message.get("extra", {}).get("actions", [])
+        for action in actions:
+            cmd = action.get("command", action.get("content", ""))[:120]
+            self.logger.info(f"Step {self.n_calls} - executing: {cmd}")
         outputs = []
         for action in actions:
             tool_name = action.get("tool_name", "bash")
