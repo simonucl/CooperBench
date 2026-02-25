@@ -118,12 +118,15 @@ class ModalEnvironment:
         """Create and start the Modal Sandbox (single attempt)."""
         self.logger.debug(f"Creating Modal Sandbox with image: {self.config.image}")
         image = self._build_image()
-        self.sb = modal.Sandbox.create(
-            image=image,
-            timeout=self.config.timeout,
-            workdir=self.config.cwd,
-            app=_get_global_app(),
-        )
+        create_kwargs = {
+            "image": image,
+            "timeout": self.config.timeout,
+            "workdir": self.config.cwd,
+            "app": _get_global_app(),
+        }
+        if self.config.env:
+            create_kwargs["environment_variables"] = self.config.env
+        self.sb = modal.Sandbox.create(**create_kwargs)
         self.logger.debug(f"Sandbox created: {self.sb.object_id}")
 
     def _start_sandbox_with_retry(self):

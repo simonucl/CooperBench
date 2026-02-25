@@ -4,6 +4,7 @@ or https://minimal-agent.com for a tutorial on the basic building principles.
 
 import json
 import logging
+import time
 import traceback
 from pathlib import Path
 
@@ -168,7 +169,7 @@ class DefaultAgent:
         content = action.get("content", "")
         self.comm.send(recipient, content)
         self.log(f"SENT to {recipient}: {content[:80]}...")
-        self.sent_messages.append({"to": recipient, "content": content})
+        self.sent_messages.append({"to": recipient, "content": content, "timestamp": time.time()})
         return {"output": f"Message sent to {recipient}", "returncode": 0}
 
     def serialize(self, *extra_dicts) -> dict:

@@ -23,7 +23,7 @@ from cooperbench.infra.redis import ensure_redis
 
 # Optional import for cleanup handler (may not exist in all versions)
 try:
-    from cooperbench.agents.mini_swe_agent.environments.modal import install_cleanup_handler
+    from cooperbench.agents.mini_swe_agent_v2.environments.modal import install_cleanup_handler
 except ImportError:
     install_cleanup_handler = None
 from cooperbench.runner.coop import execute_coop
@@ -44,7 +44,7 @@ def run(
     task_id: int | None = None,
     features: list[int] | None = None,
     model_name: str = "vertex_ai/gemini-3-flash-preview",
-    agent: str = "mini_swe_agent",
+    agent: str = "mini_swe_agent_v2",
     concurrency: int = 20,
     force: bool = False,
     redis_url: str = "redis://localhost:6379",
@@ -65,7 +65,7 @@ def run(
         task_id: Filter by specific task ID
         features: Specific feature pair [f1, f2] to run
         model_name: LLM model (e.g., "gpt-4o", "vertex_ai/gemini-3-flash-preview")
-        agent: Agent framework to use (default: "mini_swe")
+        agent: Agent framework to use (default: "mini_swe_agent_v2")
         concurrency: Max parallel tasks
         force: Rerun even if results exist
         redis_url: Redis URL for agent communication (coop mode)

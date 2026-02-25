@@ -72,7 +72,7 @@ class MiniSweAgentV2Runner:
             env = ModalEnvironment(**env_kwargs)
 
         # Capture base commit for patch generation
-        base_commit_result = env.execute({"command": "git rev-parse HEAD"})
+        base_commit_result = env.execute({"command": "git rev-parse HEAD"}, timeout=10)
         base_commit = base_commit_result.get("output", "").strip()
 
         # Setup messaging connector if enabled
@@ -139,7 +139,7 @@ class MiniSweAgentV2Runner:
     def _get_patch(self, env, base_commit: str) -> str:
         """Extract git diff from base commit to current working tree state."""
         try:
-            result = env.execute({"command": f"git diff {base_commit}"})
+            result = env.execute({"command": f"git diff {base_commit}"}, timeout=30)
             return result.get("output", "").strip()
         except Exception:
             return ""
