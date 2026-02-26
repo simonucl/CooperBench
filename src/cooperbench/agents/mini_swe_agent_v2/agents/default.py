@@ -190,7 +190,7 @@ class DefaultAgent:
         self.comm.send(recipient, content)
         self.log(f"SENT to {recipient}: {content[:80]}...")
         self.sent_messages.append({"to": recipient, "content": content, "timestamp": time.time()})
-        return {"output": f"Message sent to {recipient}", "returncode": 0}
+        return {"output": f"Message sent to {recipient}", "returncode": 0, "exception_info": ""}
 
     def serialize(self, *extra_dicts) -> dict:
         """Serialize agent state to a json-compatible nested dictionary for saving."""

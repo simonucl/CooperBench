@@ -119,8 +119,9 @@ def main():
     run_parser.add_argument(
         "-m",
         "--model",
-        default="vertex_ai/gemini-3-flash-preview",
-        help="LLM model to use (default: vertex_ai/gemini-3-flash-preview)",
+        nargs="+",
+        default=["vertex_ai/gemini-3-flash-preview"],
+        help="LLM model(s) to use. One for all agents, or two for cross-model coop (e.g., -m model1 model2)",
     )
     run_parser.add_argument(
         "-a",
@@ -261,12 +262,22 @@ def _run_command(args):
     if args.features:
         features = [int(f.strip()) for f in args.features.split(",")]
 
+    # Parse model(s): single string or list of two for cross-model coop
+    models = args.model
+    model_name = models[0]
+    model_name_2 = models[1] if len(models) > 1 else None
+
+    if model_name_2 and args.setting != "coop":
+        print("error: two models only supported in coop mode", file=sys.stderr)
+        sys.exit(1)
+
     # Auto-generate name if not provided
     run_name = args.name
     if not run_name:
+        name_model = f"{clean_model_name(model_name)}+{clean_model_name(model_name_2)}" if model_name_2 else None
         run_name = _generate_run_name(
             setting=args.setting,
-            model=args.model,
+            model=name_model or model_name,
             agent=args.agent,
             subset=args.subset,
             repo=args.repo,
@@ -280,7 +291,8 @@ def _run_command(args):
         repo=args.repo,
         task_id=args.task,
         features=features,
-        model_name=args.model,
+        model_name=model_name,
+        model_name_2=model_name_2,
         agent=args.agent,
         concurrency=args.concurrency,
         setting=args.setting,

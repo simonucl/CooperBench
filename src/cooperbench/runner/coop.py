@@ -23,6 +23,7 @@ def execute_coop(
     run_name: str,
     agent_name: str = "mini_swe_agent_v2",
     model_name: str = "vertex_ai/gemini-3-flash-preview",
+    model_name_2: str | None = None,
     redis_url: str = "redis://localhost:6379",
     force: bool = False,
     quiet: bool = False,
@@ -80,17 +81,20 @@ def execute_coop(
         if not quiet:
             console.print(f"  [dim]git[/dim] [green]ready[/green] {git_server_url}")
 
+    # Build per-agent model list: [model_name, model_name_2 or model_name]
+    agent_models = [model_name, model_name_2 or model_name]
+
     results = {}
     threads = []
 
-    def run_thread(agent_id: str, feature_id: int):
+    def run_thread(agent_id: str, feature_id: int, agent_model: str):
         try:
             results[agent_id] = _spawn_agent(
                 repo_name=repo_name,
                 task_id=task_id,
                 feature_id=feature_id,
                 agent_name=agent_name,
-                model_name=model_name,
+                model_name=agent_model,
                 agent_id=agent_id,
                 agents=agents,
                 redis_url=namespaced_redis if messaging_enabled and n_agents > 1 else None,
@@ -119,8 +123,8 @@ def execute_coop(
     try:
         # Sort features to ensure agent assignment matches sorted directory name
         sorted_features = sorted(features)
-        for agent_id, feature_id in zip(agents, sorted_features):
-            t = threading.Thread(target=run_thread, args=(agent_id, feature_id))
+        for i, (agent_id, feature_id) in enumerate(zip(agents, sorted_features)):
+            t = threading.Thread(target=run_thread, args=(agent_id, feature_id, agent_models[i]))
             threads.append(t)
             t.start()
 
@@ -186,6 +190,7 @@ def execute_coop(
         "run_name": run_name,
         "agent_framework": agent_name,
         "model": model_name,
+        "model_2": model_name_2,
         "started_at": start_time.isoformat(),
         "ended_at": end_time.isoformat(),
         "duration_seconds": duration,
@@ -197,6 +202,7 @@ def execute_coop(
                 "steps": r.get("steps", 0),
                 "input_tokens": r.get("input_tokens", 0),
                 "output_tokens": r.get("output_tokens", 0),
+                "last_input_tokens": r.get("last_input_tokens", 0),
                 "cache_read_tokens": r.get("cache_read_tokens", 0),
                 "cache_write_tokens": r.get("cache_write_tokens", 0),
                 "patch_lines": len(r.get("patch", "").splitlines()),
@@ -306,6 +312,7 @@ def _spawn_agent(
         "steps": result.steps,
         "input_tokens": result.input_tokens,
         "output_tokens": result.output_tokens,
+        "last_input_tokens": result.last_input_tokens,
         "cache_read_tokens": result.cache_read_tokens,
         "cache_write_tokens": result.cache_write_tokens,
         "messages": result.messages,

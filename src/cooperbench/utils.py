@@ -132,6 +132,8 @@ def get_run_totals(run_name: str, setting: str) -> dict:
     total_input_tokens = 0
     total_output_tokens = 0
     total_last_input_tokens = 0
+    all_steps = []
+    all_last_input_tokens = []
     earliest_start = None
     latest_end = None
 
@@ -144,11 +146,23 @@ def get_run_totals(run_name: str, setting: str) -> dict:
             task_count += 1
 
             # Aggregate steps and tokens from agent data
-            agent = result.get("agent", {})
-            total_steps += agent.get("steps", result.get("total_steps", 0))
-            total_input_tokens += agent.get("input_tokens", 0)
-            total_output_tokens += agent.get("output_tokens", 0)
-            total_last_input_tokens += agent.get("last_input_tokens", 0)
+            # Solo/baseline: single "agent" dict; Coop: multiple agents under "agents"
+            if "agent" in result:
+                agents_data = [result["agent"]]
+            elif "agents" in result:
+                agents_data = list(result["agents"].values())
+            else:
+                agents_data = [{"steps": result.get("total_steps", 0)}]
+
+            for agent in agents_data:
+                steps = agent.get("steps", 0)
+                last_in = agent.get("last_input_tokens", 0)
+                total_steps += steps
+                total_input_tokens += agent.get("input_tokens", 0)
+                total_output_tokens += agent.get("output_tokens", 0)
+                total_last_input_tokens += last_in
+                all_steps.append(steps)
+                all_last_input_tokens.append(last_in)
 
             # Track earliest start and latest end for wall clock time
             started_at = result.get("started_at")
@@ -177,6 +191,10 @@ def get_run_totals(run_name: str, setting: str) -> dict:
         "avg_input_tokens": total_input_tokens / max(task_count, 1),
         "avg_output_tokens": total_output_tokens / max(task_count, 1),
         "avg_last_input_tokens": total_last_input_tokens / max(task_count, 1),
+        "min_steps": min(all_steps) if all_steps else 0,
+        "max_steps": max(all_steps) if all_steps else 0,
+        "min_last_input_tokens": min(all_last_input_tokens) if all_last_input_tokens else 0,
+        "max_last_input_tokens": max(all_last_input_tokens) if all_last_input_tokens else 0,
     }
 
 

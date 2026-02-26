@@ -44,6 +44,7 @@ def run(
     task_id: int | None = None,
     features: list[int] | None = None,
     model_name: str = "vertex_ai/gemini-3-flash-preview",
+    model_name_2: str | None = None,
     agent: str = "mini_swe_agent_v2",
     concurrency: int = 20,
     force: bool = False,
@@ -52,7 +53,7 @@ def run(
     git_enabled: bool = False,
     messaging_enabled: bool = True,
     auto_eval: bool = True,
-    eval_concurrency: int = 10,
+    eval_concurrency: int = 30,
     backend: str = "modal",
     agent_config: str | None = None,
 ) -> None:
@@ -137,6 +138,7 @@ def run(
                 run_name=run_name,
                 agent_name=agent,
                 model_name=model_name,
+                model_name_2=model_name_2,
                 redis_url=redis_url,
                 force=force,
                 quiet=not is_single,
@@ -376,16 +378,31 @@ def _run_with_progress(
         ) as progress:
             task_progress = progress.add_task("running", total=len(tasks))
 
-            with ThreadPoolExecutor(max_workers=concurrency) as executor:
-                future_to_task = {executor.submit(execute_task, t): t for t in tasks}
+            task_timeout = 1200  # 20 min per task
 
-                for future in as_completed(future_to_task):
-                    task_info = future_to_task[future]
+            with ThreadPoolExecutor(max_workers=concurrency) as executor:
+                future_to_task = {}
+                future_start_times = {}
+                retried = set()  # track task keys we've already retried
+
+                def _submit(t):
+                    f = executor.submit(execute_task, t)
+                    future_to_task[f] = t
+                    future_start_times[f] = time.time()
+                    return f
+
+                for t in tasks:
+                    _submit(t)
+
+                def _task_key(t):
+                    return f"{t['repo']}/{t['task_id']}/{','.join(str(f) for f in t['features'])}"
+
+                def _handle_result(future, task_info):
+                    nonlocal completed, failed, skipped, total_cost
                     feat_str = ",".join(str(f) for f in task_info["features"])
                     task_name = f"{task_info['repo']}/{task_info['task_id']}"
-
                     try:
-                        result = future.result()
+                        result = future.result(timeout=0)
                         if result is None:
                             failed += 1
                             status = "failed"
@@ -408,57 +425,13 @@ def _run_with_progress(
                             "failed": "[red]✗ failed[/red]",
                         }[status]
 
-                        # Submit eval if enabled (for done or skipped - _evaluate_single handles existing evals)
+                        # Submit eval
                         if auto_eval and status in ("done", "skip") and eval_executor:
                             run_info = _build_run_info(result, task_info, setting, run_name)
                             if run_info:
                                 eval_future = eval_executor.submit(_evaluate_single, run_info, force)
                                 eval_futures[eval_future] = (task_info, result, task_name, feat_str)
-                            progress.console.print(f"{status_display} {task_name} [dim][{feat_str}][/dim]")
-                        else:
-                            progress.console.print(f"{status_display} {task_name} [dim][{feat_str}][/dim]")
-
-                        # Check for completed evals (non-blocking)
-                        if eval_futures:
-                            completed_evals = [f for f in list(eval_futures.keys()) if f.done()]
-                            for eval_future in completed_evals:
-                                task_info, result, task_name, feat_str = eval_futures.pop(eval_future)
-                                try:
-                                    eval_result = eval_future.result()
-                                    eval_stats = _process_eval_result(eval_result, task_info)
-                                    if eval_stats:
-                                        ep, ef, ee, es = eval_stats[:4]
-                                        eval_passed += ep
-                                        eval_failed += ef
-                                        eval_errors += ee
-                                        eval_skipped += es
-
-                                        # Store eval result
-                                        eval_results.append(
-                                            {
-                                                "task": f"{task_name}/{feat_str}",
-                                                "status": "pass"
-                                                if eval_result.get("both_passed")
-                                                else "fail"
-                                                if not eval_result.get("error")
-                                                else "error",
-                                            }
-                                        )
-
-                                        # Print eval result indented to show it's a test result
-                                        # For skipped evals (already existed), show actual result with dim indicator
-                                        is_skipped = eval_result.get("skipped", False)
-                                        if eval_result.get("error"):
-                                            eval_status = "[yellow]✗ error[/yellow]"
-                                        elif eval_result.get("both_passed"):
-                                            eval_status = "[dim]→ pass[/dim]" if is_skipped else "[green]✓ pass[/green]"
-                                        else:
-                                            eval_status = "[dim]→ fail[/dim]" if is_skipped else "[red]✗ fail[/red]"
-
-                                        progress.console.print(f"  {eval_status} {task_name} [dim][{feat_str}][/dim]")
-                                except Exception as e:
-                                    eval_errors += 1
-                                    progress.console.print(f"  → [yellow]✗ eval error[/yellow] [dim]{e}[/dim]")
+                        progress.console.print(f"{status_display} {task_name} [dim][{feat_str}][/dim]")
 
                     except Exception as e:
                         failed += 1
@@ -467,45 +440,122 @@ def _run_with_progress(
 
                     progress.update(task_progress, advance=1)
 
-            # Wait for all remaining evals to complete
-            if eval_futures:
-                for eval_future in as_completed(eval_futures.keys()):
-                    task_info, result, task_name, feat_str = eval_futures.pop(eval_future)
-                    try:
-                        eval_result = eval_future.result()
-                        eval_stats = _process_eval_result(eval_result, task_info)
-                        if eval_stats:
-                            ep, ef, ee, es = eval_stats[:4]
-                            eval_passed += ep
-                            eval_failed += ef
-                            eval_errors += ee
-                            eval_skipped += es
+                def _drain_evals():
+                    nonlocal eval_passed, eval_failed, eval_errors, eval_skipped
+                    completed_evals = [f for f in list(eval_futures.keys()) if f.done()]
+                    for eval_future in completed_evals:
+                        ti, res, tn, fs = eval_futures.pop(eval_future)
+                        try:
+                            eval_result = eval_future.result()
+                            eval_stats = _process_eval_result(eval_result, ti)
+                            if eval_stats:
+                                ep, ef, ee, es = eval_stats[:4]
+                                eval_passed += ep
+                                eval_failed += ef
+                                eval_errors += ee
+                                eval_skipped += es
+                                eval_results.append({
+                                    "task": f"{tn}/{fs}",
+                                    "status": "pass" if eval_result.get("both_passed")
+                                    else "fail" if not eval_result.get("error") else "error",
+                                })
+                                is_skipped = eval_result.get("skipped", False)
+                                if eval_result.get("error"):
+                                    eval_status = "[yellow]✗ error[/yellow]"
+                                elif eval_result.get("both_passed"):
+                                    eval_status = "[dim]→ pass[/dim]" if is_skipped else "[green]✓ pass[/green]"
+                                else:
+                                    eval_status = "[dim]→ fail[/dim]" if is_skipped else "[red]✗ fail[/red]"
+                                progress.console.print(f"  {eval_status} {tn} [dim][{fs}][/dim]")
+                        except Exception as e:
+                            eval_errors += 1
+                            progress.console.print(f"  → [yellow]✗ eval error[/yellow] [dim]{e}[/dim]")
 
-                            # Store eval result
-                            eval_results.append(
-                                {
-                                    "task": f"{task_name}/{feat_str}",
-                                    "status": "pass"
-                                    if eval_result.get("both_passed")
-                                    else "fail"
-                                    if not eval_result.get("error")
-                                    else "error",
-                                }
+                # Poll loop: check for completions and timeouts
+                while future_to_task:
+                    done_futures = [f for f in future_to_task if f.done()]
+                    for future in done_futures:
+                        task_info = future_to_task.pop(future)
+                        del future_start_times[future]
+                        _handle_result(future, task_info)
+
+                    # Check for timed-out tasks and retry once
+                    now = time.time()
+                    timed_out = [
+                        f for f, t in list(future_start_times.items())
+                        if now - t > task_timeout and f in future_to_task
+                    ]
+                    for future in timed_out:
+                        task_info = future_to_task.pop(future)
+                        del future_start_times[future]
+                        tk = _task_key(task_info)
+                        feat_str = ",".join(str(f) for f in task_info["features"])
+                        task_name = f"{task_info['repo']}/{task_info['task_id']}"
+                        future.cancel()
+                        if tk not in retried:
+                            retried.add(tk)
+                            progress.console.print(
+                                f"[yellow]⚠ timeout[/yellow] {task_name} [dim][{feat_str}] - retrying...[/dim]"
                             )
+                            _submit(task_info)
+                        else:
+                            failed += 1
+                            results_list.append({"task": f"{task_name}/{feat_str}", "status": "timeout"})
+                            progress.console.print(
+                                f"[red]✗ timeout[/red] {task_name} [dim][{feat_str}] (skipped after retry)[/dim]"
+                            )
+                            progress.update(task_progress, advance=1)
 
-                            # For skipped evals (already existed), show actual result with dim indicator
-                            is_skipped = eval_result.get("skipped", False)
-                            if eval_result.get("error"):
-                                eval_status = "[yellow]✗ error[/yellow]"
-                            elif eval_result.get("both_passed"):
-                                eval_status = "[dim]→ pass[/dim]" if is_skipped else "[green]✓ pass[/green]"
-                            else:
-                                eval_status = "[dim]→ fail[/dim]" if is_skipped else "[red]✗ fail[/red]"
+                    _drain_evals()
 
-                            progress.console.print(f"  {eval_status} {task_name} [dim][{feat_str}][/dim]")
-                    except Exception as e:
-                        eval_errors += 1
-                        progress.console.print(f"  → [yellow]✗ eval error[/yellow] {task_name} [dim]{e}[/dim]")
+                    if future_to_task:
+                        time.sleep(5)
+
+            # Wait for all remaining evals to complete (10 min timeout)
+            if eval_futures:
+                console.print(f"[dim]waiting for {len(eval_futures)} remaining eval(s)...[/dim]")
+                try:
+                    for eval_future in as_completed(eval_futures.keys(), timeout=600):
+                        task_info, result, task_name, feat_str = eval_futures.pop(eval_future)
+                        try:
+                            eval_result = eval_future.result()
+                            eval_stats = _process_eval_result(eval_result, task_info)
+                            if eval_stats:
+                                ep, ef, ee, es = eval_stats[:4]
+                                eval_passed += ep
+                                eval_failed += ef
+                                eval_errors += ee
+                                eval_skipped += es
+
+                                # Store eval result
+                                eval_results.append(
+                                    {
+                                        "task": f"{task_name}/{feat_str}",
+                                        "status": "pass"
+                                        if eval_result.get("both_passed")
+                                        else "fail"
+                                        if not eval_result.get("error")
+                                        else "error",
+                                    }
+                                )
+
+                                # For skipped evals (already existed), show actual result with dim indicator
+                                is_skipped = eval_result.get("skipped", False)
+                                if eval_result.get("error"):
+                                    eval_status = "[yellow]✗ error[/yellow]"
+                                elif eval_result.get("both_passed"):
+                                    eval_status = "[dim]→ pass[/dim]" if is_skipped else "[green]✓ pass[/green]"
+                                else:
+                                    eval_status = "[dim]→ fail[/dim]" if is_skipped else "[red]✗ fail[/red]"
+
+                                console.print(f"  {eval_status} {task_name} [dim][{feat_str}][/dim]")
+                        except Exception as e:
+                            eval_errors += 1
+                            console.print(f"  → [yellow]✗ eval error[/yellow] {task_name} [dim]{e}[/dim]")
+                except TimeoutError:
+                    n_timed_out = len(eval_futures)
+                    eval_errors += n_timed_out
+                    console.print(f"[yellow]⚠ {n_timed_out} eval(s) timed out after 10 min[/yellow]")
 
     finally:
         if eval_executor:
@@ -633,7 +683,20 @@ def _print_summary(
             return f"{n:.0f}"
 
         avg_ctx = run_totals["avg_last_input_tokens"]
-        console.print(f"avg:   {avg_steps:.1f} turns, {fmt_tokens(avg_in)} in / {fmt_tokens(avg_out)} out tokens, {fmt_tokens(avg_ctx)} final ctx")
+        min_steps = run_totals["min_steps"]
+        max_steps = run_totals["max_steps"]
+        min_ctx = run_totals["min_last_input_tokens"]
+        max_ctx = run_totals["max_last_input_tokens"]
+
+        console.print(
+            f"turns: {avg_steps:.1f} avg, {min_steps} min, {max_steps} max"
+        )
+        console.print(
+            f"ctx:   {fmt_tokens(avg_ctx)} avg, {fmt_tokens(min_ctx)} min, {fmt_tokens(max_ctx)} max [dim](final turn)[/dim]"
+        )
+        console.print(
+            f"tok:   {fmt_tokens(avg_in)} in / {fmt_tokens(avg_out)} out [dim](cumulative avg)[/dim]"
+        )
 
     console.print()
     console.print(f"[dim]logs:[/dim] {log_dir}")
