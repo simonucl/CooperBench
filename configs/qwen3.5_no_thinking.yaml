@@ -1,0 +1,8 @@
+# Override for Qwen3.5 with thinking disabled.
+# Passed to litellm.completion() via model_kwargs → extra_body.
+model:
+  model_kwargs:
+    drop_params: true
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
