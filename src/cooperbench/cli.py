@@ -234,6 +234,12 @@ def main():
         default="modal",
         help="Execution backend: modal (cloud), docker (local), or gcp (GCP Batch) (default: modal)",
     )
+    eval_parser.add_argument(
+        "--merge-resolver",
+        default=None,
+        metavar="URL",
+        help="vLLM merge resolver URL to resolve git conflicts (e.g., http://localhost:8001)",
+    )
 
     args = parser.parse_args()
 
@@ -305,6 +311,8 @@ def _run_command(args):
         backend=args.backend,
         agent_config=args.agent_config if hasattr(args, "agent_config") else None,
     )
+    # Bypass atexit handlers (gRPC/litellm cleanup hangs on CLOSE-WAIT connections)
+    os._exit(0)
 
 
 def _eval_command(args):
@@ -328,6 +336,7 @@ def _eval_command(args):
         concurrency=args.concurrency,
         force=args.force,
         backend=args.backend,
+        merge_resolver_url=args.merge_resolver,
     )
 
 

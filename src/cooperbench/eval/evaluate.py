@@ -22,6 +22,7 @@ def evaluate(
     concurrency: int = 10,
     force: bool = False,
     backend: str = "modal",
+    merge_resolver_url: str | None = None,
 ) -> None:
     """Evaluate completed runs.
 
@@ -79,7 +80,7 @@ def evaluate(
         skipped = 0
 
         def eval_run(run_info: dict) -> dict | None:
-            return _evaluate_single(run_info, force=force, backend=backend)
+            return _evaluate_single(run_info, force=force, backend=backend, merge_resolver_url=merge_resolver_url)
 
         if is_single:
             # Single run - show detailed output
@@ -269,7 +270,9 @@ def _run_gcp_batch(runs: list[dict], parallelism: int, force: bool) -> tuple:
     return passed, failed, errors, skipped, results
 
 
-def _evaluate_single(run_info: dict, force: bool = False, backend: str = "modal") -> dict | None:
+def _evaluate_single(
+    run_info: dict, force: bool = False, backend: str = "modal", merge_resolver_url: str | None = None
+) -> dict | None:
     """Evaluate a single run."""
     log_dir = Path(run_info["log_dir"])
     eval_file = log_dir / "eval.json"
@@ -356,6 +359,7 @@ def _evaluate_single(run_info: dict, force: bool = False, backend: str = "modal"
             patch1=patch1,
             patch2=patch2,
             backend=backend,
+            merge_resolver_url=merge_resolver_url,
         )
 
         eval_result = {

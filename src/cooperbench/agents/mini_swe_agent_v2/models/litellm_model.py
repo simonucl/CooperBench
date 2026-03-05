@@ -67,7 +67,7 @@ class LitellmModel:
                 model=self.config.model_name,
                 messages=messages,
                 tools=self._tools,
-                timeout=60,
+                timeout=240,
                 **(self.config.model_kwargs | kwargs),
             )
         except litellm.exceptions.AuthenticationError as e:

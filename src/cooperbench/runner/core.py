@@ -378,9 +378,12 @@ def _run_with_progress(
         ) as progress:
             task_progress = progress.add_task("running", total=len(tasks))
 
-            task_timeout = 1200  # 20 min per task
+            task_timeout = 1800  # 30 min per task
 
-            with ThreadPoolExecutor(max_workers=concurrency) as executor:
+            # Use manual shutdown(wait=False) so zombie threads (timed-out tasks
+            # still running past their timeout) don't block the process from exiting.
+            executor = ThreadPoolExecutor(max_workers=concurrency)
+            try:
                 future_to_task = {}
                 future_start_times = {}
                 retried = set()  # track task keys we've already retried
@@ -510,6 +513,12 @@ def _run_with_progress(
 
                     if future_to_task:
                         time.sleep(5)
+
+            finally:
+                # Don't wait for zombie threads (timed-out tasks still running).
+                # os._exit(0) in cli.py will terminate them. wait=False releases
+                # the executor immediately so the process can exit cleanly.
+                executor.shutdown(wait=False)
 
             # Wait for all remaining evals to complete (10 min timeout)
             if eval_futures:

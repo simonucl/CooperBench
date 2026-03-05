@@ -1,7 +1,9 @@
 """Sandbox execution for patch testing."""
 
 import base64
+import json
 import re
+import urllib.request
 from pathlib import Path
 
 from cooperbench.eval.backends import get_backend
@@ -95,6 +97,7 @@ def test_merged(
     patch2: str | Path | None = None,
     timeout: int = 600,
     backend: str = "modal",
+    merge_resolver_url: str | None = None,
 ) -> dict:
     """Test merged patches from two agents (coop mode).
 
@@ -162,22 +165,32 @@ def test_merged(
         strategy_used = "naive"
         merged_diff = naive_result["diff"]
 
-        # Step 3: If conflicts, try union merge
+        # Step 3: If conflicts, try merge resolver then union merge
         if naive_result["conflict"]:
-            union_result = _merge_union(sb, base_sha)
-            if not union_result.get("error"):
-                strategy_used = "union"
-                merged_diff = union_result["diff"]
-            else:
-                # Both naive and union failed - cannot proceed
-                return _merged_error_result(
-                    f"Both naive and union merge strategies failed. "
-                    f"Naive: conflicts. Union: {union_result.get('error')}"
-                )
+            resolved = False
+            if merge_resolver_url:
+                resolver_result = _merge_with_resolver(sb, base_sha, merge_resolver_url)
+                if not resolver_result.get("error"):
+                    strategy_used = "merge_resolver"
+                    merged_diff = resolver_result["diff"]
+                    resolved = True
+            if not resolved:
+                union_result = _merge_union(sb, base_sha)
+                if not union_result.get("error"):
+                    strategy_used = "union"
+                    merged_diff = union_result["diff"]
+                else:
+                    # All merge strategies failed - cannot proceed
+                    return _merged_error_result(
+                        f"All merge strategies failed. "
+                        f"Naive: conflicts. Union: {union_result.get('error')}"
+                    )
 
         # Step 4: Copy the right diff file to merged.patch
         if strategy_used == "naive":
             sb.exec("cp", "/patches/naive_diff.patch", "/patches/merged.patch")
+        elif strategy_used == "merge_resolver":
+            sb.exec("cp", "/patches/resolver_diff.patch", "/patches/merged.patch")
         else:
             sb.exec("cp", "/patches/union_diff.patch", "/patches/merged.patch")
 
@@ -424,10 +437,102 @@ fi
     return {"conflict": conflict, "diff": diff, "output": output}
 
 
+def _merge_with_resolver(sb: Sandbox, base_sha: str, vllm_url: str) -> dict:
+    """Try resolving merge conflicts using an LLM resolver via vLLM API.
+
+    Reads conflicted files from the sandbox, calls the vLLM API to resolve each one,
+    writes the resolved content back, commits, and returns the diff against base_sha.
+    """
+    # Step 1: Start conflicted merge (leave conflicts in place)
+    setup_commands = """
+cd /workspace/repo
+git checkout agent2 2>&1
+git reset --hard HEAD 2>&1
+git merge agent1 --no-commit --no-ff 2>&1 || true
+echo "MERGE_ATTEMPTED"
+"""
+    result = sb.exec("bash", "-c", setup_commands)
+    output = result.stdout_read() + result.stderr_read()
+
+    if "MERGE_ATTEMPTED" not in output:
+        return {"error": f"Failed to start merge: {output}", "diff": ""}
+
+    # Step 2: Get list of conflicted files
+    conflict_result = sb.exec("bash", "-c", "cd /workspace/repo && git diff --name-only --diff-filter=U")
+    conflicted_files = [f.strip() for f in conflict_result.stdout_read().strip().split("\n") if f.strip()]
+
+    if not conflicted_files:
+        return {"error": "No conflicted files found (expected conflicts)", "diff": ""}
+
+    # Step 3: Resolve each conflicted file via vLLM
+    for filepath in conflicted_files:
+        cat_result = sb.exec("cat", f"/workspace/repo/{filepath}")
+        if cat_result.returncode != 0:
+            sb.exec("bash", "-c", "cd /workspace/repo && git merge --abort 2>/dev/null || true")
+            return {"error": f"Failed to read conflicted file {filepath}", "diff": ""}
+
+        file_content = cat_result.stdout_read()
+
+        prompt = (
+            "You are an expert at resolving code merge conflicts.\n"
+            "Given a merge conflict, resolve it by merging BOTH features whenever possible.\n"
+            "Preserve all functionality from both branches.\n"
+            "Output ONLY the resolved code without conflict markers.\n\n"
+            f"{file_content}"
+        )
+
+        request_body = json.dumps({
+            "model": "merge-resolver",
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.0,
+        }).encode()
+
+        req = urllib.request.Request(
+            f"{vllm_url}/v1/chat/completions",
+            data=request_body,
+            headers={"Content-Type": "application/json"},
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                resp_data = json.loads(resp.read())
+        except Exception as e:
+            sb.exec("bash", "-c", "cd /workspace/repo && git merge --abort 2>/dev/null || true")
+            return {"error": f"vLLM API call failed for {filepath}: {e}", "diff": ""}
+
+        resolved_content = resp_data["choices"][0]["message"]["content"]
+
+        encoded = base64.b64encode(resolved_content.encode()).decode()
+        write_result = sb.exec("bash", "-c", f"echo '{encoded}' | base64 -d > /workspace/repo/{filepath}")
+        if write_result.returncode != 0:
+            sb.exec("bash", "-c", "cd /workspace/repo && git merge --abort 2>/dev/null || true")
+            return {"error": f"Failed to write resolved file {filepath}", "diff": ""}
+
+    # Step 4: Commit resolved merge and capture diff
+    commit_commands = f"""
+cd /workspace/repo
+git add -A 2>&1
+git commit -m "Merge resolved by LLM resolver" 2>&1
+git diff {base_sha} HEAD > /patches/resolver_diff.patch
+echo "RESOLVER_COMPLETE"
+"""
+    commit_result = sb.exec("bash", "-c", commit_commands)
+    commit_output = commit_result.stdout_read() + commit_result.stderr_read()
+
+    if "RESOLVER_COMPLETE" not in commit_output:
+        return {"error": f"Failed to commit resolved merge: {commit_output}", "diff": ""}
+
+    diff_result = sb.exec("cat", "/patches/resolver_diff.patch")
+    diff = diff_result.stdout_read()
+
+    return {"diff": diff, "error": None}
+
+
 def _merge_union(sb: Sandbox, base_sha: str) -> dict:
     """Try union merge strategy."""
     commands = f"""
 cd /workspace/repo
+git merge --abort 2>/dev/null || true
 git checkout agent2 2>&1
 git reset --hard HEAD 2>&1
 
